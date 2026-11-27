@@ -148,6 +148,26 @@ export function StoreHeader() {
     }
   };
 
+  const headerRef = useRef<HTMLElement>(null);
+  const spacerRef = useRef<HTMLDivElement>(null);
+
+  // The header is position:fixed, so it no longer takes up space in the
+  // page. A spacer holds that space and tracks the header's height — also
+  // while the announcement strip collapses. Set via the DOM (not state), so
+  // it never re-renders the header.
+  useEffect(() => {
+    const header = headerRef.current;
+    const spacer = spacerRef.current;
+    if (!header || !spacer) return;
+    const sync = () => {
+      spacer.style.height = `${header.offsetHeight}px`;
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
+
   const toggleMenu = (menu: "account" | "help") =>
     setOpenMenu((current) => (current === menu ? null : menu));
   const closeMenus = () => setOpenMenu(null);
@@ -183,8 +203,12 @@ export function StoreHeader() {
 
   return (
     <>
+      {/* Holds the header's place in the page (see effect above). The class
+          is only a first-paint estimate before the real height is measured. */}
+      <div ref={spacerRef} aria-hidden className="h-[8.25rem]" />
+
       {/* The whole header (strip + main bar + nav) stays at the top. */}
-      <header className="sticky top-0 z-40 shadow-md">
+      <header ref={headerRef} className="fixed inset-x-0 top-0 z-40 shadow-md">
         {/* Announcement strip — dismissible; collapses smoothly */}
         <div
           className={`grid bg-ig-green-light text-xs text-ig-green transition-all duration-300 ${
