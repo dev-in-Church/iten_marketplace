@@ -2,139 +2,111 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { RatingStars } from "@/components/product/rating-stars";
-import { ProductBadges } from "@/components/product/product-badges";
-import { VendorRow } from "@/components/product/vendor-row";
-import { AddToCartButton } from "@/components/product/add-to-cart-button";
-import { formatPrice, getDiscountPercent, type Product } from "@/lib/products";
-import { useInternationalRequest } from "@/lib/international-request-context";
+import {
+  OutOfStockOverlay,
+  PriceBlock,
+  RatingLine,
+  StockNote,
+} from "@/components/product/card-parts";
+import { QuickAddButton } from "@/components/product/quick-add-button";
+import { getStockStatus, type Product } from "@/lib/products";
 
 export type { Product };
 
+/**
+ * Listing-page card (Jumia style): image, name, rating, price + discount,
+ * a seller tag at the bottom-left and the round "+" at the bottom-right.
+ */
 export function ProductCard({ product }: { product: Product }) {
-  const discount = getDiscountPercent(product.price, product.compare_price);
-  const isInternational = product.vendor_type === "international";
-  const displayCurrency = isInternational ? "USD" : product.currency || "KES";
+  const stock = getStockStatus(product);
+  const outOfStock = stock === "out";
+  const official = /official/i.test(product.vendor_name ?? "");
 
   return (
     <Link href={`/products/${product.slug}`} className="group block h-full">
-      <div className="bg-white border border-border rounded-sm overflow-hidden hover:shadow-lg transition-shadow duration-300 flex flex-col">
-        {/* Image */}
-        <div className="relative h-40 w-full overflow-hidden">
+      <div className="flex h-full flex-col overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/5 transition-shadow duration-200 hover:shadow-lg">
+        <div className="relative aspect-square overflow-hidden bg-neutral-100">
           {product.thumbnail ? (
-            <img
+            <Image
               src={product.thumbnail}
               alt={product.name}
-              className="h-full w-full object-contain transition-transform duration-500 hover:scale-105"
-              loading="lazy"
+              fill
+              className="object-cover transition-transform duration-300 group-hover:scale-105"
+              sizes="(max-width: 768px) 50vw, (max-width: 1280px) 33vw, 25vw"
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center text-muted-foreground text-sm">
+            <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
               No Image
             </div>
           )}
-          <ProductBadges discount={discount} featured={product.is_featured} />
+          {product.is_featured && (
+            <span className="absolute left-2 top-2 z-10 rounded bg-ig-red px-2 py-0.5 text-[11px] font-bold text-white">
+              Featured
+            </span>
+          )}
+          {outOfStock && <OutOfStockOverlay />}
         </div>
 
-        {/* Content */}
-        <div className="p-3 flex flex-col flex-1 min-h-0">
-          {/* Vendor */}
-          <div className="h-5 mb-1 flex">
-            {product.vendor_name && (
-              <VendorRow
-                name={product.vendor_name}
-                verified={product.vendor_verified}
-              />
-            )}
-            {product.vendor_name === "Official Stores" && (
-              <img
-                src="/images/icon.png"
-                alt="lg"
-                className="h-full w-full object-contain"
-                loading="lazy"
-              />
-            )}
-          </div>
-
-          {/* Name */}
-          <h3 className="text-sm font-medium text-foreground line-clamp-2 min-h-[40px] group-hover:text-ig-green transition-colors">
+        <div className="flex flex-1 flex-col gap-1 p-3">
+          <h3 className="line-clamp-2 min-h-[40px] text-sm leading-5 text-neutral-800 transition-colors group-hover:text-ig-green">
             {product.name}
           </h3>
+          <RatingLine rating={product.rating} reviews={product.total_reviews} />
 
-          {/* Rating */}
-          <div className="h-5 mt-2">
-            <RatingStars
-              rating={product.rating}
-              totalReviews={product.total_reviews}
-            />
+          <div className="mt-auto pt-1">
+            <PriceBlock product={product} />
+            <StockNote status={stock} />
           </div>
 
-          {/* Price */}
-          <div className="flex items-center gap-1">
-            <span className="text-sm font-bold text-ig-black">
-              {formatPrice(product.price, displayCurrency)}
-            </span>
-            {product.compare_price && (
-              <p className="text-xs text-gray-400 line-through">
-                {formatPrice(product.compare_price, displayCurrency)}
-              </p>
-            )}
+          <div className="mt-2 flex items-end justify-between gap-2">
+            <div className="flex min-w-0 flex-col items-start gap-1">
+              {official ? (
+                <span className="rounded bg-blue-100 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                  Official Store
+                </span>
+              ) : (
+                <>
+                  {product.vendor_verified && (
+                    <span className="rounded bg-blue-100 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                      Verified Seller
+                    </span>
+                  )}
+                  {product.vendor_name && (
+                    <span className="max-w-full truncate text-[11px] text-neutral-500">
+                      {product.vendor_name}
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+            <QuickAddButton product={product} disabled={outOfStock} />
           </div>
-
-          {/* Spacer */}
-          <div className="flex-1" />
-
-          <AddToCartButton product={product} className="mt-3" />
         </div>
       </div>
     </Link>
   );
 }
 
-/**
- * Mirrors ProductCard's exact box model (h-[420px] card, h-[220px] image,
- * h-5 / min-h-[40px] / h-5 / min-h-[28px] content rows) so swapping from
- * skeleton to real data never shifts layout or "pops" — a real card and
- * its skeleton should always occupy identical space.
- */
 export function ProductCardSkeleton() {
   return (
     <div
-      className="bg-white border border-border rounded-sm overflow-hidden animate-pulse h-[420px] flex flex-col"
+      className="flex h-full animate-pulse flex-col overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/5"
       aria-hidden
     >
-      <div className="relative w-full h-[220px] bg-muted flex items-center justify-center shrink-0">
-        <div className="w-16 h-16 relative">
-          <Image
-            src="/images/logo.png"
-            alt=""
-            fill
-            className="object-contain opacity-30 grayscale-100"
-          />
-        </div>
-      </div>
-
-      <div className="p-3 flex flex-col flex-1 min-h-0">
-        <div className="h-5 mb-1">
-          <div className="h-3 bg-muted rounded w-16" />
-        </div>
-
+      <div className="aspect-square bg-neutral-100" />
+      <div className="flex flex-1 flex-col gap-1 p-3">
         <div className="min-h-[40px] space-y-1.5">
-          <div className="h-3.5 bg-muted rounded w-full" />
-          <div className="h-3.5 bg-muted rounded w-3/4" />
+          <div className="h-3.5 w-full rounded bg-neutral-200" />
+          <div className="h-3.5 w-3/4 rounded bg-neutral-200" />
         </div>
-
-        <div className="h-5 mt-2 flex items-center">
-          <div className="h-3 bg-muted rounded w-20" />
+        <div className="mt-auto space-y-1.5 pt-1">
+          <div className="h-5 w-24 rounded bg-neutral-200" />
+          <div className="h-3.5 w-20 rounded bg-neutral-200" />
         </div>
-
-        <div className="min-h-[28px] mt-2 flex items-center">
-          <div className="h-5 bg-muted rounded w-24" />
+        <div className="mt-2 flex items-end justify-between">
+          <div className="h-4 w-20 rounded bg-neutral-200" />
+          <div className="h-9 w-9 rounded-full bg-neutral-200" />
         </div>
-
-        <div className="flex-1" />
-
-        <div className="h-8 bg-muted rounded w-full mt-3" />
       </div>
     </div>
   );

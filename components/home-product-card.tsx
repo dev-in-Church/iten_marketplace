@@ -2,66 +2,55 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { ShoppingCart } from "lucide-react";
-import { ProductBadges } from "@/components/product/product-badges";
-import { useAddToCart } from "@/hooks/use-add-to-cart";
-import { formatPrice, getDiscountPercent, type Product } from "@/lib/products";
+import {
+  OutOfStockOverlay,
+  PriceBlock,
+  RatingLine,
+  StockNote,
+} from "@/components/product/card-parts";
+import { QuickAddButton } from "@/components/product/quick-add-button";
+import { getStockStatus, type Product } from "@/lib/products";
 
 export type { Product };
 
-/**
- * Lightweight card used on the homepage sliders. Deliberately shows less
- * than the full ProductCard — just image, name, price, and the discount,
- * plus a small floating add-to-cart button — so browsing stays fast and
- * scannable; vendor/rating live on the full product page and the listing
- * page's ProductCard instead.
- */
 export function HomeProductCard({ product }: { product: Product }) {
-  const discount = getDiscountPercent(product.price, product.compare_price);
-  const handleAddToCart = useAddToCart(product);
+  const stock = getStockStatus(product);
+  const outOfStock = stock === "out";
 
   return (
-    <Link href={`/products/${product.slug}`} className="block bg-white">
-      {/* Image */}
-      <div className="relative h-40 w-full overflow-hidden">
-        {product.thumbnail ? (
-          <img
-            src={product.thumbnail}
-            alt={product.name}
-            className="h-full w-full object-contain transition-transform duration-500 hover:scale-105"
-            loading="lazy"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center text-muted-foreground text-sm">
-            No Image
-          </div>
-        )}
-        <ProductBadges discount={discount} featured={false} />
-
-        <button
-          onClick={handleAddToCart}
-          aria-label={`Add ${product.name} to cart`}
-          className="absolute bottom-2 right-2 z-10 flex items-center justify-center w-9 h-9 rounded-full bg-white shadow-md border border-border text-ig-green transition-all duration-200 hover:bg-ig-green hover:text-white hover:scale-110 active:scale-95"
-        >
-          <ShoppingCart className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* Content: name + price only */}
-      <div className="p-3">
-        <h3 className="truncate text-sm font-medium text-gray-800 mb-1">
-          {product.name}
-        </h3>
-
-        <div className="flex items-center justify-start gap-1">
-          <p className="text-gray-600 text-sm sm:text-md font-bold">
-            {formatPrice(product.price)}
-          </p>
-          {product.compare_price && (
-            <p className="text-xs text-gray-400 line-through">
-              {formatPrice(product.compare_price)}
-            </p>
+    <Link href={`/products/${product.slug}`} className="group block h-full">
+      <div className="flex h-full flex-col overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/5 transition-shadow duration-200 hover:shadow-lg">
+        <div className="relative aspect-square overflow-hidden bg-neutral-100">
+          {product.thumbnail ? (
+            <Image
+              src={product.thumbnail}
+              alt={product.name}
+              fill
+              className="object-cover transition-transform duration-300 group-hover:scale-105"
+              sizes="(max-width: 640px) 160px, 200px"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
+              No Image
+            </div>
           )}
+          {outOfStock && <OutOfStockOverlay />}
+          <QuickAddButton
+            product={product}
+            disabled={outOfStock}
+            className="absolute right-2 top-2 z-10"
+          />
+        </div>
+
+        <div className="flex flex-1 flex-col gap-1 p-3">
+          <h3 className="line-clamp-2 min-h-[40px] text-sm leading-5 text-neutral-800 transition-colors group-hover:text-ig-green">
+            {product.name}
+          </h3>
+          <RatingLine rating={product.rating} reviews={product.total_reviews} />
+          <div className="mt-auto pt-1">
+            <PriceBlock product={product} />
+            <StockNote status={stock} />
+          </div>
         </div>
       </div>
     </Link>
@@ -71,26 +60,21 @@ export function HomeProductCard({ product }: { product: Product }) {
 export function HomeProductCardSkeleton() {
   return (
     <div
-      className="bg-white border border-border rounded-sm overflow-hidden animate-pulse h-full flex flex-col"
+      className="flex h-full animate-pulse flex-col overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-black/5"
       aria-hidden
     >
-      <div className="relative aspect-square bg-muted flex items-center justify-center">
-        <div className="w-16 h-16 relative">
-          <Image
-            src="/images/logo.png"
-            alt=""
-            fill
-            className="object-contain opacity-30 grayscale-100"
-          />
-        </div>
-        <div className="absolute bottom-2 right-2 w-9 h-9 rounded-full bg-white/70 border border-border" />
+      <div className="relative aspect-square bg-neutral-100">
+        <div className="absolute right-2 top-2 h-9 w-9 rounded-full bg-neutral-200" />
       </div>
-      <div className="p-3 flex flex-col gap-1.5 flex-1">
+      <div className="flex flex-1 flex-col gap-1 p-3">
         <div className="min-h-[40px] space-y-1.5">
-          <div className="h-3.5 bg-muted rounded w-full" />
-          <div className="h-3.5 bg-muted rounded w-3/4" />
+          <div className="h-3.5 w-full rounded bg-neutral-200" />
+          <div className="h-3.5 w-3/4 rounded bg-neutral-200" />
         </div>
-        <div className="mt-auto h-5 bg-muted rounded w-24" />
+        <div className="mt-auto space-y-1.5 pt-1">
+          <div className="h-5 w-24 rounded bg-neutral-200" />
+          <div className="h-3.5 w-20 rounded bg-neutral-200" />
+        </div>
       </div>
     </div>
   );

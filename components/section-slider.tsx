@@ -1,45 +1,112 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import {
   HomeProductCard,
   HomeProductCardSkeleton,
   type Product,
 } from "@/components/home-product-card";
+import { ScrollArrow } from "@/components/scroll-arrow";
+import { useScrollButtons } from "@/hooks/use-scroll-buttons";
 import api from "@/lib/api";
 
 const PRODUCTS_PER_SLIDER = 9;
 
+// Same width for skeletons and real cards so nothing shifts on load.
+const ITEM_WIDTH = "w-[160px] sm:w-[190px] lg:w-[200px] shrink-0";
+
+/**
+ * Jumia-style tinted panels. Class names are written out in full (not
+ * built dynamically) so Tailwind can see them.
+ */
+export const THEMES = {
+  slate: {
+    panel: "bg-slate-100",
+    title: "text-slate-900",
+    subtitle: "text-slate-600",
+    pill: "bg-slate-900 text-white hover:bg-slate-700",
+  },
+  orange: {
+    panel: "bg-orange-50",
+    title: "text-orange-600",
+    subtitle: "text-orange-700/80",
+    pill: "bg-orange-500 text-white hover:bg-orange-600",
+  },
+  blue: {
+    panel: "bg-blue-50",
+    title: "text-blue-600",
+    subtitle: "text-blue-700/80",
+    pill: "bg-blue-600 text-white hover:bg-blue-700",
+  },
+  indigo: {
+    panel: "bg-indigo-50",
+    title: "text-indigo-700",
+    subtitle: "text-indigo-700/80",
+    pill: "bg-indigo-600 text-white hover:bg-indigo-700",
+  },
+  green: {
+    panel: "bg-ig-green-light",
+    title: "text-ig-green",
+    subtitle: "text-ig-green/80",
+    pill: "bg-ig-green text-white hover:bg-ig-green/90",
+  },
+  amber: {
+    panel: "bg-amber-50",
+    title: "text-amber-700",
+    subtitle: "text-amber-700/80",
+    pill: "bg-amber-500 text-white hover:bg-amber-600",
+  },
+  purple: {
+    panel: "bg-purple-50",
+    title: "text-purple-700",
+    subtitle: "text-purple-700/80",
+    pill: "bg-purple-600 text-white hover:bg-purple-700",
+  },
+  // Solid, high-impact panel (like Jumia's Flash Sales).
+  red: {
+    panel: "bg-red-600",
+    title: "text-white",
+    subtitle: "text-white/80",
+    pill: "bg-white text-red-600 hover:bg-red-50",
+  },
+} as const;
+
+export type SliderTheme = keyof typeof THEMES;
+
 export type SectionSliderConfig = {
   title: string;
-  headerClassName: string;
-  bgColor?: string;
+  subtitle?: string;
+  theme: SliderTheme;
   seeAllHref: string;
-  seeAllClassName?: string;
   /** Extra query params sent to /api/products, e.g. { brand: "adidas" } or { category: "football" }. */
   queryParams: Record<string, string>;
   emptyMessage: string;
   /** Render immediately instead of waiting to scroll into view. */
   eager?: boolean;
+  /** Hide this product id (e.g. the product page being viewed). */
+  excludeId?: string;
 };
 
 /**
- * One slider, driven entirely by `config`. It fetches its own products
- * (queryParams + limit) rather than slicing a single shared /api/products
- * call, and only starts that fetch once it's about to enter the viewport
- * (unless `eager`). Brand hubs and category hubs both render this same
- * component with different query params — no per-section duplication.
+ * One product slider, driven entirely by `config`. It fetches its own
+ * products and only starts once it's about to enter the viewport
+ * (unless `eager`).
  */
 export function SectionSlider({ config }: { config: SectionSliderConfig }) {
+  const theme = THEMES[config.theme];
   const sliderRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
   const [inView, setInView] = useState(!!config.eager);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const { canScrollLeft, canScrollRight, scrollByPage } = useScrollButtons(
+    sliderRef,
+    inView,
+    loading,
+  );
 
   // Only start fetching once the section is about to enter the viewport.
   useEffect(() => {
@@ -64,11 +131,9 @@ export function SectionSlider({ config }: { config: SectionSliderConfig }) {
   useEffect(() => {
     if (!inView) return;
 
-    // No AbortController here on purpose — @/lib/api's get() doesn't accept
-    // a fetch-options second argument, and passing one previously got
-    // stringified straight onto the URL, corrupting `limit`. A plain
-    // `cancelled` flag gives the same "don't setState after unmount"
-    // protection without needing api.get to support cancellation.
+    // No AbortController on purpose — @/lib/api's get() takes a params
+    // object as its 2nd argument, not fetch options. A plain flag gives the
+    // same "no setState after unmount" protection.
     let cancelled = false;
     let retryTimeout: NodeJS.Timeout;
     let isRetrying = false;
@@ -79,14 +144,18 @@ export function SectionSlider({ config }: { config: SectionSliderConfig }) {
       try {
         const params = new URLSearchParams({
           ...config.queryParams,
-          limit: String(PRODUCTS_PER_SLIDER),
+          // fetch one extra so hiding `excludeId` still leaves a full row
+          limit: String(PRODUCTS_PER_SLIDER + (config.excludeId ? 1 : 0)),
         });
         const data = await api.get<{ products: Product[] }>(
           `/api/products?${params.toString()}`,
         );
 
         if (!cancelled) {
-          setProducts(data.products ?? []);
+          const list = (data.products ?? []).filter(
+            (p) => p.id !== config.excludeId,
+          );
+          setProducts(list.slice(0, PRODUCTS_PER_SLIDER));
           setLoading(false);
         }
       } catch (error) {
@@ -109,118 +178,77 @@ export function SectionSlider({ config }: { config: SectionSliderConfig }) {
       cancelled = true;
       if (retryTimeout) clearTimeout(retryTimeout);
     };
-    // config.queryParams is a fresh object each render by design (configs are
-    // module-level constants), so we key off its serialized form instead.
+    // queryParams is a module-level constant per config; key off its
+    // serialized form so the effect doesn't depend on object identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inView, JSON.stringify(config.queryParams), config.title]);
-
-  const updateScrollButtons = useCallback((el: HTMLDivElement) => {
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 5);
-  }, []);
-
-  useEffect(() => {
-    if (!inView) return;
-    const el = sliderRef.current;
-    if (!el) return;
-
-    const timeoutId = setTimeout(() => updateScrollButtons(el), 100);
-
-    let ticking = false;
-    const onScroll = () => {
-      if (!ticking) {
-        window.requestAnimationFrame(() => {
-          updateScrollButtons(el);
-          ticking = false;
-        });
-        ticking = true;
-      }
-    };
-    const onResize = () => updateScrollButtons(el);
-
-    el.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onResize, { passive: true });
-
-    return () => {
-      clearTimeout(timeoutId);
-      el.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [inView, loading, updateScrollButtons]);
-
-  const scroll = (direction: "left" | "right") => {
-    sliderRef.current?.scrollBy({
-      left: direction === "left" ? -400 : 400,
-      behavior: "smooth",
-    });
-  };
+  }, [
+    inView,
+    JSON.stringify(config.queryParams),
+    config.title,
+    config.excludeId,
+  ]);
 
   const showSkeleton = loading || !inView;
 
   return (
-    <section ref={sectionRef} className="max-w-7xl mx-auto px-1 lg:px-4 py-2">
-      <div
-        className={`relative shadow rounded-lg overflow-hidden ${config.bgColor}`}
-      >
-        <div
-          className={`flex items-center justify-between mb-2 px-4 pt-2 ${config.headerClassName}`}
-        >
-          <h2 className="text-xl md:text-2xl font-bold">{config.title}</h2>
+    <section ref={sectionRef} className="mx-auto max-w-7xl px-2 py-3 md:px-4">
+      <div className={`rounded-2xl p-3 md:p-5 ${theme.panel}`}>
+        <div className="mb-3 flex items-center justify-between gap-3 md:mb-4">
+          <div className="min-w-0">
+            <h2
+              className={`truncate text-xl font-extrabold tracking-tight md:text-3xl ${theme.title}`}
+            >
+              {config.title}
+            </h2>
+            {config.subtitle && (
+              <p className={`mt-0.5 truncate text-sm ${theme.subtitle}`}>
+                {config.subtitle}
+              </p>
+            )}
+          </div>
           <Link
             href={config.seeAllHref}
-            className={`hidden sm:flex text-sm font-medium hover:underline items-center gap-1 ${config.seeAllClassName ?? ""}`}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-semibold transition-colors md:px-5 md:py-2 ${theme.pill}`}
           >
-            See All <ArrowRight className="h-3.5 w-3.5" />
+            See All <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
 
-        <div className="relative flex items-center px-2">
-          <button
-            onClick={() => scroll("left")}
+        <div className="relative">
+          <ScrollArrow
+            direction="left"
             disabled={!canScrollLeft}
-            aria-label="Scroll left"
-            className="group hidden lg:flex absolute left-5 -translate-x-1/2 z-10 items-center justify-center w-9 h-9 rounded-full bg-white border border-border shadow-md transition-all duration-200 hover:border-ig-green hover:shadow-lg hover:scale-110 active:scale-95 disabled:opacity-0 disabled:pointer-events-none disabled:scale-100"
-          >
-            <ChevronLeft className="h-4 w-4 text-foreground group-hover:text-ig-green transition-colors" />
-          </button>
+            onClick={() => scrollByPage("left")}
+          />
 
           <div
             ref={sliderRef}
-            className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide px-1 py-1"
+            className="flex gap-3 overflow-x-auto pb-1 scrollbar-hide"
           >
             {showSkeleton ? (
               Array.from({ length: PRODUCTS_PER_SLIDER }).map((_, i) => (
-                <div
-                  key={i}
-                  className="min-w-[200px] sm:min-w-[220px] snap-start"
-                >
+                <div key={i} className={ITEM_WIDTH}>
                   <HomeProductCardSkeleton />
                 </div>
               ))
             ) : products.length > 0 ? (
               products.map((product) => (
-                <div
-                  key={product.id}
-                  className="w-[160px] min-w-[160px] sm:min-w-[190px] md:min-w-[190px] rounded-md shadow-md overflow-hidden flex-shrink-0 hover:shadow-sm transition-all"
-                >
+                <div key={product.id} className={ITEM_WIDTH}>
                   <HomeProductCard product={product} />
                 </div>
               ))
             ) : (
-              <p className="text-sm text-muted-foreground py-4 px-2">
+              <p className="px-2 py-4 text-sm text-neutral-600">
                 {config.emptyMessage}
               </p>
             )}
           </div>
 
-          <button
-            onClick={() => scroll("right")}
+          <ScrollArrow
+            direction="right"
             disabled={!canScrollRight}
-            aria-label="Scroll right"
-            className="group hidden lg:flex absolute right-5 translate-x-1/2 z-10 items-center justify-center w-9 h-9 rounded-full bg-white border border-border shadow-md transition-all duration-200 hover:border-ig-green hover:shadow-lg hover:scale-110 active:scale-95 disabled:opacity-0 disabled:pointer-events-none disabled:scale-100"
-          >
-            <ChevronRight className="h-4 w-4 text-foreground group-hover:text-ig-green transition-colors" />
-          </button>
+            onClick={() => scrollByPage("right")}
+          />
         </div>
       </div>
     </section>
