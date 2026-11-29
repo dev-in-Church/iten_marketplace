@@ -8,7 +8,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useCart } from "@/lib/cart-context";
 import { useInternationalRequest } from "@/lib/international-request-context";
-import { OFFICIAL_STORES_VENDOR_ID } from "@/lib/store-config";
+import { DELIVERY_FEE, OFFICIAL_STORES_VENDOR_ID } from "@/lib/store-config";
 import {
   ChevronDown,
   Gift,
@@ -218,7 +218,8 @@ export function StoreHeader() {
           <div className="overflow-hidden">
             <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-1.5">
               <p className="min-w-0 truncate">
-                Free delivery Within Iten (Home of Champions)
+                Delivery KSh {DELIVERY_FEE} · Free when you pick up from a
+                pickup station
               </p>
               <div className="flex shrink-0 items-center gap-3">
                 <Link

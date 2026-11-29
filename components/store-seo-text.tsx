@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DELIVERY_FEE } from "@/lib/store-config";
 
 export function StoreSEOText() {
   return (
@@ -17,7 +18,7 @@ export function StoreSEOText() {
               shopping experience across Kenya. Whether you are on the hunt for
               high-end fitness tracking technology, professional running shoes,
               or essential strength equipment, we've got you covered. Skip the
-              stress of navigating crowded local malls. Enjoy premium shopping
+              stress of navigating crowded local malls—enjoy premium shopping
               convenience from Nairobi, Mombasa, Kisumu, Nakuru, Eldoret, and
               all across the country.
             </p>
@@ -72,11 +73,11 @@ export function StoreSEOText() {
               <p className="leading-relaxed">
                 Get premium items delivered securely to your doorstep. We
                 coordinate with fast logistics channels to guarantee quick
-                timelines. Purchases above KES 5,000 enjoy free shipping! Need
-                assistance tracking a package, checking item warranties, or
-                managing custom team orders? Contact our live support system or
-                drop us a message instantly via WhatsApp using our header help
-                links.
+                timelines. Door delivery is KSh {DELIVERY_FEE}, and collecting
+                from a pickup station is free! Need assistance tracking a
+                package, checking item warranties, or managing custom team
+                orders? Contact our live support system or drop us a message
+                instantly via WhatsApp using our header help links.
               </p>
             </div>
           </div>

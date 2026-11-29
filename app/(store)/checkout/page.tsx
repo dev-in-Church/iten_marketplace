@@ -1,11 +1,31 @@
 "use client";
 
-import { useState, useMemo, useEffect, useCallback } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import Image from "next/image";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Banknote,
+  Check,
+  CreditCard,
+  Loader2,
+  MapPin,
+  Phone,
+  RefreshCw,
+  ShoppingBag,
+  Store,
+  Truck,
+  X,
+} from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useCart } from "@/lib/cart-context";
-import { formatPrice } from "@/lib/mock-data";
 import {
   ITEN_DELIVERY_AREAS,
   PAYMENT_OPTIONS,
@@ -13,91 +33,221 @@ import {
   type DeliveryArea,
   type PaymentMethod,
 } from "@/lib/delivery-data";
+import { formatPrice } from "@/lib/products";
+import { DELIVERY_FEE, PICKUP_FEE } from "@/lib/store-config";
+import { useLiveStock } from "@/hooks/use-live-stock";
 import api from "@/lib/api";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  ArrowLeft,
-  ShoppingBag,
-  Phone,
-  MapPin,
-  Check,
-  Loader2,
-  CreditCard,
-  Banknote,
-  ChevronDown,
-  Store,
-  Home,
-  Tent,
-  Building,
-  Shield,
-  AlertCircle,
-  RefreshCw,
-  Lock,
-  X,
-} from "lucide-react";
 
 type Step = "details" | "payment" | "processing" | "failed" | "success";
+type Method = "" | "door" | "pickup";
 
-function getAreaIcon(type: DeliveryArea["type"]) {
-  switch (type) {
-    case "camp":
-      return <Tent className="h-4 w-4" />;
-    case "estate":
-      return <Home className="h-4 w-4" />;
-    case "center":
-      return <Building className="h-4 w-4" />;
-    case "pickup":
-      return <Store className="h-4 w-4" />;
-    default:
-      return <MapPin className="h-4 w-4" />;
-  }
+const MAX_POLLS = 12; // x 5s = 60s of waiting for the M-Pesa result
+const POLL_MS = 5000;
+
+const card = "rounded-xl bg-white p-4 shadow-sm ring-1 ring-black/5 md:p-6";
+const inputClass =
+  "h-11 w-full rounded-lg border border-neutral-300 bg-white px-3 text-sm outline-none transition-colors focus:border-ig-green";
+const labelClass = "mb-1.5 block text-sm font-medium text-neutral-800";
+const primaryBtn =
+  "flex h-12 items-center justify-center gap-2 rounded-lg bg-ig-green text-base font-bold text-white shadow-sm transition-colors hover:bg-ig-green/90 disabled:cursor-not-allowed disabled:bg-neutral-300";
+const secondaryBtn =
+  "flex h-12 items-center justify-center gap-2 rounded-lg border border-neutral-300 bg-white px-5 text-sm font-semibold text-neutral-800 transition-colors hover:border-ig-green hover:text-ig-green";
+
+const money = (n: number) => formatPrice(n, "KES");
+
+// 07xx / 01xx / +2547xx / 2541xx — spaces and dashes are ignored.
+const isValidPhone = (value: string) =>
+  /^(?:\+?254|0)[17]\d{8}$/.test(value.replace(/[\s-]/g, ""));
+
+// The pickup station may or may not be in ITEN_DELIVERY_AREAS depending on
+// how delivery-data is written, so always treat it as its own option.
+const pickupArea = PICKUP_STATION as unknown as DeliveryArea;
+
+/** Centered card used for the processing / failed / success screens. */
+function Screen({ children }: { children: ReactNode }) {
+  return (
+    <div className="min-h-screen bg-secondary/30 px-2 py-6 md:py-10 lg:px-8">
+      <div className="mx-auto max-w-xl rounded-xl bg-white p-6 text-center shadow-sm ring-1 ring-black/5 md:p-10">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function Steps({ current }: { current: "details" | "payment" }) {
+  const steps = [
+    { id: "details", label: "Delivery" },
+    { id: "payment", label: "Payment" },
+  ] as const;
+
+  return (
+    <ol className="mb-4 flex items-center gap-3 text-sm">
+      {steps.map((s, i) => {
+        const done = current === "payment" && s.id === "details";
+        const active = current === s.id;
+        return (
+          <li key={s.id} className="flex items-center gap-3">
+            <span
+              className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                done || active
+                  ? "bg-ig-green text-white"
+                  : "bg-neutral-200 text-neutral-500"
+              }`}
+            >
+              {done ? <Check className="h-4 w-4" /> : i + 1}
+            </span>
+            <span
+              className={
+                active ? "font-semibold text-neutral-900" : "text-neutral-500"
+              }
+            >
+              {s.label}
+            </span>
+            {i < steps.length - 1 && (
+              <span className="h-px w-8 bg-neutral-300 md:w-14" />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function MethodOption({
+  active,
+  onClick,
+  icon,
+  title,
+  price,
+  free = false,
+  description,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: ReactNode;
+  title: string;
+  price: string;
+  free?: boolean;
+  description: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      onClick={onClick}
+      className={`flex items-start gap-3 rounded-xl border-2 p-4 text-left transition-colors ${
+        active
+          ? "border-ig-green bg-ig-green-light"
+          : "border-neutral-200 bg-white hover:border-ig-green/50"
+      }`}
+    >
+      <span
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+          active ? "bg-ig-green text-white" : "bg-neutral-100 text-neutral-700"
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-neutral-900">{title}</span>
+          <span
+            className={`text-sm font-bold ${free ? "text-green-700" : "text-neutral-900"}`}
+          >
+            {price}
+          </span>
+        </span>
+        <span className="mt-0.5 block text-xs text-neutral-600">
+          {description}
+        </span>
+      </span>
+    </button>
+  );
 }
 
 export default function CheckoutPage() {
   const { user } = useAuth();
-  const { items, subtotal, clearCart } = useCart();
+  const { items, clearCart } = useCart();
+  const stock = useLiveStock(items);
 
   const [step, setStep] = useState<Step>("details");
-  const [selectedArea, setSelectedArea] = useState<string>("");
+  const [method, setMethod] = useState<Method>("");
+  const [selectedArea, setSelectedArea] = useState("");
   const [additionalAddress, setAdditionalAddress] = useState("");
   const [phone, setPhone] = useState(user?.phone || "");
+  const [mpesaPhone, setMpesaPhone] = useState(user?.phone || "");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("mpesa");
   const [loading, setLoading] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [orderNumber, setOrderNumber] = useState<string | null>(null);
   const [checkoutRequestId, setCheckoutRequestId] = useState<string | null>(
     null,
   );
-  const [showAreaDropdown, setShowAreaDropdown] = useState(false);
-  const [paymentStatus, setPaymentStatus] = useState<string>("pending");
+  const [paymentStatus, setPaymentStatus] = useState("pending");
   const [pollingCount, setPollingCount] = useState(0);
   const [error, setError] = useState("");
-  const [mpesaPhone, setMpesaPhone] = useState(user?.phone || "");
 
-  const selectedDeliveryArea = useMemo(
-    () => ITEN_DELIVERY_AREAS.find((a) => a.id === selectedArea),
-    [selectedArea],
+  // The user object can arrive after first render — fill the phone fields
+  // once it does, without overwriting anything already typed.
+  useEffect(() => {
+    if (!user?.phone) return;
+    setPhone((p) => p || user.phone);
+    setMpesaPhone((p) => p || user.phone);
+  }, [user?.phone]);
+
+  const doorAreas = useMemo(
+    () =>
+      ITEN_DELIVERY_AREAS.filter(
+        (a) => a.type !== "pickup" && a.id !== PICKUP_STATION.id,
+      ),
+    [],
   );
 
-  const deliveryFee = useMemo(() => {
-    if (!selectedDeliveryArea) return 0; //300 here
-    if (subtotal >= 5000) return 0;
-    return selectedDeliveryArea.fee;
-  }, [selectedDeliveryArea, subtotal]);
+  const areaGroups = useMemo(
+    () =>
+      [
+        {
+          label: "Town Center",
+          items: doorAreas.filter((a) => a.type === "center"),
+        },
+        {
+          label: "Training Camps",
+          items: doorAreas.filter((a) => a.type === "camp"),
+        },
+        {
+          label: "Estates & Other Areas",
+          items: doorAreas.filter((a) => a.type === "estate"),
+        },
+        {
+          label: "Other areas",
+          items: doorAreas.filter(
+            (a) => !["center", "camp", "estate"].includes(a.type),
+          ),
+        },
+      ].filter((g) => g.items.length > 0),
+    [doorAreas],
+  );
 
+  const selectedDoorArea = doorAreas.find((a) => a.id === selectedArea);
+
+  // Cart maths done here with real numbers (prices can arrive as strings).
+  const subtotal = items.reduce(
+    (sum, i) => sum + Number(i.price) * i.quantity,
+    0,
+  );
+  // No free delivery: door delivery costs DELIVERY_FEE; pickup is free.
+  // The backend must apply the same rule — this is only what we display.
+  const deliveryFee = method === "door" ? DELIVERY_FEE : PICKUP_FEE;
   const total = subtotal + deliveryFee;
 
-  const groupedAreas = useMemo(() => {
-    const camps = ITEN_DELIVERY_AREAS.filter((a) => a.type === "camp");
-    const estates = ITEN_DELIVERY_AREAS.filter((a) => a.type === "estate");
-    const centers = ITEN_DELIVERY_AREAS.filter((a) => a.type === "center");
-    const pickups = ITEN_DELIVERY_AREAS.filter((a) => a.type === "pickup");
-    return { camps, estates, centers, pickups };
-  }, []);
+  const stockProblems = items.filter((i) => {
+    const available = stock[i.slug];
+    return available !== undefined && i.quantity > available;
+  });
 
-  // Check for payment callback on mount
+  // Returning from Paystack
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
     const paymentStatusParam = urlParams.get("payment");
@@ -105,25 +255,20 @@ export default function CheckoutPage() {
     const orderIdParam = urlParams.get("orderId");
 
     if (paymentStatusParam === "success" && reference) {
-      // Payment was successful
       clearCart();
       setStep("success");
-      // Clean URL
       window.history.replaceState({}, "", "/checkout");
     } else if (paymentStatusParam === "failed") {
       setError("Payment failed. Please try again.");
       setStep("payment");
-      // Clean URL
       window.history.replaceState({}, "", "/checkout");
     } else if (orderIdParam && reference) {
-      // Verify payment when returning from Paystack
       const verifyPayment = async () => {
-        setLoading(true);
+        setVerifying(true);
         try {
-          const verifyRes = await api.get(
+          const verifyRes = await api.get<{ data?: { status?: boolean } }>(
             `/api/payments/paystack-verify?reference=${reference}&orderId=${orderIdParam}`,
           );
-
           if (verifyRes.data?.status) {
             clearCart();
             setStep("success");
@@ -136,17 +281,15 @@ export default function CheckoutPage() {
           setError("Payment verification failed. Please contact support.");
           setStep("payment");
         } finally {
-          setLoading(false);
-          // Clean URL
+          setVerifying(false);
           window.history.replaceState({}, "", "/checkout");
         }
       };
-
       verifyPayment();
     }
   }, [clearCart]);
 
-  // Poll for M-Pesa payment status
+  // Poll for the M-Pesa result
   const pollPaymentStatus = useCallback(async () => {
     if (!checkoutRequestId || paymentStatus !== "pending") return;
 
@@ -177,28 +320,58 @@ export default function CheckoutPage() {
       step === "processing" &&
       paymentMethod === "mpesa" &&
       checkoutRequestId &&
-      pollingCount < 12
+      pollingCount < MAX_POLLS
     ) {
-      const timer = setTimeout(pollPaymentStatus, 5000);
+      const timer = setTimeout(pollPaymentStatus, POLL_MS);
       return () => clearTimeout(timer);
     }
   }, [step, paymentMethod, checkoutRequestId, pollingCount, pollPaymentStatus]);
 
+  // Don't spin forever: after the last poll, move to the "failed" screen,
+  // which offers a retry and explains the order is saved.
+  useEffect(() => {
+    if (
+      step === "processing" &&
+      paymentMethod === "mpesa" &&
+      checkoutRequestId &&
+      pollingCount >= MAX_POLLS
+    ) {
+      setPaymentStatus("failed");
+      setLoading(false);
+      setStep("failed");
+    }
+  }, [step, paymentMethod, checkoutRequestId, pollingCount]);
+
+  if (verifying) {
+    return (
+      <Screen>
+        <Loader2 className="mx-auto mb-5 h-14 w-14 animate-spin text-ig-green" />
+        <h1 className="text-xl font-bold text-neutral-900">
+          Confirming your payment…
+        </h1>
+        <p className="mt-1 text-sm text-neutral-500">
+          Please don&apos;t close this page.
+        </p>
+      </Screen>
+    );
+  }
+
   if (!user) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <h1 className="text-2xl font-bold text-foreground mb-2">
+      <Screen>
+        <h1 className="mb-2 text-2xl font-bold text-neutral-900">
           Please Sign In
         </h1>
-        <p className="text-muted-foreground mb-4">
+        <p className="mb-5 text-neutral-500">
           You need to be signed in to checkout.
         </p>
-        <Link href="/auth/login?redirect=/checkout">
-          <Button className="bg-ig-green hover:bg-ig-green/90 text-white">
-            Sign In
-          </Button>
+        <Link
+          href="/auth/login?redirect=/checkout"
+          className={`${primaryBtn} mx-auto w-48`}
+        >
+          Sign In
         </Link>
-      </div>
+      </Screen>
     );
   }
 
@@ -209,52 +382,59 @@ export default function CheckoutPage() {
     step !== "processing"
   ) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <ShoppingBag className="h-16 w-16 text-muted-foreground/30 mx-auto mb-4" />
-        <h1 className="text-2xl font-bold text-foreground mb-2">
-          No Items to Checkout
+      <Screen>
+        <div className="mx-auto mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-ig-green-light">
+          <ShoppingBag className="h-9 w-9 text-ig-green" />
+        </div>
+        <h1 className="mb-1 text-2xl font-bold text-neutral-900">
+          No items to checkout
         </h1>
-        <p className="text-muted-foreground mb-4">
+        <p className="mb-5 text-neutral-500">
           Add some items to your cart first.
         </p>
-        <Link href="/products">
-          <Button className="bg-ig-green hover:bg-ig-green/90 text-white">
-            Browse Products
-          </Button>
+        <Link href="/products" className={`${primaryBtn} mx-auto w-56`}>
+          Browse Products
         </Link>
-      </div>
+      </Screen>
     );
   }
 
   const handleContinueToPayment = () => {
     setError("");
-    if (!selectedArea) {
-      setError("Please select a delivery area");
+    if (stockProblems.length > 0) {
+      setError(
+        "Some items in your cart are no longer available in that quantity.",
+      );
       return;
     }
-    if (!phone || phone.length < 10) {
-      setError("Please enter a valid phone number");
+    if (!method) {
+      setError("Please choose how you want to receive your order");
+      return;
+    }
+    if (method === "door" && !selectedArea) {
+      setError("Please select your delivery area");
+      return;
+    }
+    if (!isValidPhone(phone)) {
+      setError("Please enter a valid phone number, e.g. 0712 345 678");
       return;
     }
     setStep("payment");
   };
 
   const handlePayment = async () => {
-    console.log("[v0] handlePayment called with paymentMethod:", paymentMethod);
     setError("");
 
-    if (paymentMethod === "mpesa") {
-      if (!mpesaPhone || mpesaPhone.length < 10) {
-        setError("Please enter a valid M-Pesa phone number");
-        return;
-      }
-    } else if (paymentMethod === "card") {
-      console.log("[v0] Card payment selected");
-    } else if (paymentMethod === "cod") {
-      if (total > 20000) {
-        setError("Cash on Delivery is limited to orders under KES 20,000");
-        return;
-      }
+    if (paymentMethod === "mpesa" && !isValidPhone(mpesaPhone)) {
+      setError("Please enter a valid M-Pesa phone number, e.g. 0712 345 678");
+      return;
+    }
+    const option = PAYMENT_OPTIONS.find((o) => o.id === paymentMethod);
+    if (option?.maxOrder && total > option.maxOrder) {
+      setError(
+        `${option.name} is limited to orders up to ${money(option.maxOrder)}`,
+      );
+      return;
     }
 
     setLoading(true);
@@ -263,38 +443,30 @@ export default function CheckoutPage() {
 
     try {
       const shippingAddress =
-        selectedDeliveryArea?.type === "pickup"
-          ? `Pickup: ${selectedDeliveryArea.name} - ${selectedDeliveryArea.description}`
-          : `${selectedDeliveryArea?.name}${additionalAddress ? `, ${additionalAddress}` : ""}`;
+        method === "pickup"
+          ? `Pickup: ${pickupArea.name} - ${pickupArea.description}`
+          : `${selectedDoorArea?.name ?? ""}${additionalAddress ? `, ${additionalAddress}` : ""}`;
 
-      console.log("[v0] Creating order with paymentMethod:", paymentMethod);
       const orderData = await api.post<{
         order: { id: string; order_number: string };
       }>("/api/orders", {
         shippingAddress,
         shippingPhone: phone,
         paymentMethod,
-        deliveryAreaId: selectedArea,
+        deliveryAreaId: method === "pickup" ? PICKUP_STATION.id : selectedArea,
       });
 
-      console.log("[v0] Order created:", orderData.order.order_number);
       setOrderId(orderData.order.id);
       setOrderNumber(orderData.order.order_number);
       setStep("processing");
 
       if (paymentMethod === "mpesa") {
-        console.log("[v0] Processing M-Pesa payment");
         const mpesaData = await api.post<{ checkoutRequestId: string }>(
           "/api/mpesa/order-payment",
-          {
-            orderId: orderData.order.id,
-            phone: mpesaPhone,
-          },
+          { orderId: orderData.order.id, phone: mpesaPhone },
         );
-
         setCheckoutRequestId(mpesaData.checkoutRequestId);
       } else if (paymentMethod === "card") {
-        console.log("[v0] Initializing Paystack payment");
         const paystackData = await api.post<{
           status: boolean;
           data: {
@@ -302,24 +474,15 @@ export default function CheckoutPage() {
             authorizationUrl: string;
             accessCode: string;
           };
-        }>("/api/payments/paystack-init", {
-          orderId: orderData.order.id,
-        });
-
-        console.log("[v0] Paystack init response:", paystackData);
+        }>("/api/payments/paystack-init", { orderId: orderData.order.id });
 
         if (paystackData.data?.authorizationUrl) {
-          console.log("[v0] Redirecting to Paystack payment page");
-          // Store order ID for callback
           localStorage.setItem("pending_order_id", orderData.order.id);
-          // Redirect to Paystack
           window.location.href = paystackData.data.authorizationUrl;
         } else {
-          console.error("[v0] Paystack init failed - missing authorizationUrl");
           throw new Error("Failed to initialize Paystack payment");
         }
       } else if (paymentMethod === "cod") {
-        console.log("[v0] Processing COD order");
         setTimeout(() => {
           clearCart();
           setStep("success");
@@ -327,7 +490,7 @@ export default function CheckoutPage() {
         }, 1500);
       }
     } catch (err: unknown) {
-      console.error("[v0] handlePayment error:", err);
+      console.error("handlePayment error:", err);
       setError(
         err instanceof Error
           ? err.message
@@ -350,12 +513,8 @@ export default function CheckoutPage() {
     try {
       const mpesaData = await api.post<{ checkoutRequestId: string }>(
         "/api/mpesa/retry-payment",
-        {
-          orderId,
-          phone: mpesaPhone,
-        },
+        { orderId, phone: mpesaPhone },
       );
-
       setCheckoutRequestId(mpesaData.checkoutRequestId);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to retry payment.");
@@ -366,73 +525,72 @@ export default function CheckoutPage() {
 
   if (step === "success") {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <div className="w-20 h-20 rounded-full bg-ig-green-light mx-auto mb-6 flex items-center justify-center">
+      <Screen>
+        <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-ig-green-light">
           <Check className="h-10 w-10 text-ig-green" />
         </div>
-        <h1 className="text-2xl font-bold text-foreground mb-2">
-          Order Placed Successfully!
+        <h1 className="mb-2 text-2xl font-bold text-neutral-900">
+          Order placed successfully!
         </h1>
-        <p className="text-muted-foreground mb-2">
+        <p className="mb-2 text-neutral-600">
           Order #{orderNumber || orderId?.slice(0, 8)} has been confirmed.
         </p>
-        <p className="text-sm text-muted-foreground mb-6">
+        <p className="mb-6 text-sm text-neutral-500">
           {paymentMethod === "mpesa" && "Payment received via M-Pesa."}
           {paymentMethod === "card" &&
             "Your card has been charged successfully."}
           {paymentMethod === "cod" &&
             "Please have cash ready when your order arrives."}
         </p>
-        <div className="flex items-center justify-center gap-3">
-          <Link href="/account/orders">
-            <Button className="bg-ig-green hover:bg-ig-green/90 text-white">
-              View Orders
-            </Button>
+        <div className="flex flex-col gap-3 sm:flex-row sm:justify-center">
+          <Link href="/account/orders" className={`${primaryBtn} sm:px-8`}>
+            View Orders
           </Link>
-          <Link href="/products">
-            <Button variant="outline" className="text-foreground">
-              Continue Shopping
-            </Button>
+          <Link href="/products" className={secondaryBtn}>
+            Continue Shopping
           </Link>
         </div>
-      </div>
+      </Screen>
     );
   }
 
   if (step === "failed") {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <div className="w-20 h-20 rounded-full bg-ig-red-light mx-auto mb-6 flex items-center justify-center">
+      <Screen>
+        <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-full bg-ig-red-light">
           <X className="h-10 w-10 text-ig-red" />
         </div>
-        <h1 className="text-2xl font-bold text-foreground mb-2">
-          Payment Failed
+        <h1 className="mb-2 text-2xl font-bold text-neutral-900">
+          Payment not confirmed
         </h1>
-        <p className="text-muted-foreground mb-2">
-          Your M-Pesa payment was not completed. This could be due to:
+        <p className="mb-2 text-neutral-600">
+          We didn&apos;t get an M-Pesa confirmation. This could be due to:
         </p>
-        <ul className="text-sm text-muted-foreground mb-6 space-y-1">
+        <ul className="mb-5 space-y-1 text-sm text-neutral-500">
           <li>Cancelled transaction</li>
           <li>Insufficient M-Pesa balance</li>
           <li>Wrong PIN entered</li>
           <li>Timeout</li>
         </ul>
-        <div className="bg-secondary rounded-lg p-4 mb-6 max-w-sm mx-auto">
-          <Label className="text-foreground text-sm">M-Pesa Phone Number</Label>
-          <Input
+        <div className="mx-auto mb-5 max-w-sm rounded-lg bg-neutral-50 p-4 text-left">
+          <label className={labelClass} htmlFor="retry-phone">
+            M-Pesa phone number
+          </label>
+          <input
+            id="retry-phone"
             type="tel"
-            placeholder="0700000000"
+            placeholder="0712 345 678"
             value={mpesaPhone}
             onChange={(e) => setMpesaPhone(e.target.value)}
-            className="mt-1.5"
+            className={inputClass}
           />
         </div>
-        {error && <p className="text-ig-red text-sm mb-4">{error}</p>}
-        <div className="flex items-center justify-center gap-3">
-          <Button
+        {error && <p className="mb-4 text-sm text-ig-red">{error}</p>}
+        <div className="flex flex-col gap-3 sm:flex-row sm:justify-center">
+          <button
             onClick={handleRetryPayment}
             disabled={loading}
-            className="bg-ig-green hover:bg-ig-green/90 text-white gap-2"
+            className={`${primaryBtn} sm:px-8`}
           >
             {loading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -440,303 +598,265 @@ export default function CheckoutPage() {
               <RefreshCw className="h-4 w-4" />
             )}
             Retry Payment
-          </Button>
-          <Link href="/account/orders">
-            <Button variant="outline" className="text-foreground">
-              View Orders
-            </Button>
+          </button>
+          <Link href="/account/orders" className={secondaryBtn}>
+            View Orders
           </Link>
         </div>
-        <p className="text-xs text-muted-foreground mt-4">
-          Your order has been saved. You can also pay later from your orders
-          page.
+        <p className="mt-5 text-xs text-neutral-500">
+          Your order has been saved. If you already paid, it will update on your
+          orders page shortly, and you can also pay later from there.
         </p>
-      </div>
+      </Screen>
     );
   }
 
   if (step === "processing") {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-20 text-center">
-        <Loader2 className="h-16 w-16 text-ig-green mx-auto mb-6 animate-spin" />
-        <h1 className="text-2xl font-bold text-foreground mb-2">
-          Processing Your Order
+      <Screen>
+        <Loader2 className="mx-auto mb-6 h-14 w-14 animate-spin text-ig-green" />
+        <h1 className="mb-2 text-2xl font-bold text-neutral-900">
+          Processing your order
         </h1>
         {paymentMethod === "mpesa" && (
           <>
-            <p className="text-muted-foreground mb-2">
+            <p className="mb-1 text-neutral-600">
               An M-Pesa prompt has been sent to {mpesaPhone}
             </p>
-            <p className="text-sm text-muted-foreground mb-4">
+            <p className="mb-4 text-sm text-neutral-500">
               Enter your M-Pesa PIN to complete payment.
             </p>
-            <div className="bg-ig-green-light rounded-lg p-4 max-w-sm mx-auto">
+            <div className="mx-auto max-w-sm rounded-lg bg-ig-green-light p-4">
               <div className="flex items-center justify-center gap-2 text-ig-green">
                 <Phone className="h-5 w-5" />
                 <span className="font-medium">Check your phone</span>
               </div>
             </div>
-            <p className="text-xs text-muted-foreground mt-4">
-              Waiting for confirmation... ({Math.min(pollingCount * 5, 60)}s)
+            <p className="mt-4 text-xs text-neutral-500">
+              Waiting for confirmation… ({Math.min(pollingCount * 5, 60)}s)
             </p>
           </>
         )}
         {paymentMethod === "card" && (
-          <p className="text-muted-foreground">
-            Redirecting to Paystack secure payment page...
+          <p className="text-neutral-600">
+            Redirecting to Paystack secure payment page…
           </p>
         )}
         {paymentMethod === "cod" && (
-          <p className="text-muted-foreground">Confirming your order...</p>
+          <p className="text-neutral-600">Confirming your order…</p>
         )}
-      </div>
+      </Screen>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-6">
-      <Link
-        href="/cart"
-        className="inline-flex items-center gap-1.5 text-sm text-ig-green hover:underline mb-6"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to Cart
-      </Link>
+    <div className="min-h-screen bg-secondary/30 pb-12 lg:px-8">
+      <div className="mx-auto max-w-6xl px-2 py-4 md:px-4 md:py-6">
+        <Link
+          href="/cart"
+          className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-ig-green hover:underline"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to cart
+        </Link>
 
-      <h1 className="text-2xl font-bold text-foreground mb-8">Checkout</h1>
+        <Steps current={step === "payment" ? "payment" : "details"} />
 
-      <div className="flex flex-col lg:flex-row gap-8">
-        <div className="flex-1">
-          {step === "details" && (
-            <div className="space-y-6">
-              <div className="bg-white border border-border rounded-lg p-6">
-                <h2 className="text-lg font-bold text-foreground mb-4 flex items-center gap-2">
-                  <MapPin className="h-5 w-5 text-ig-green" />
-                  Delivery Location
-                </h2>
+        <div className="grid gap-4 lg:grid-cols-12">
+          <div className="lg:col-span-8">
+            {step === "details" && (
+              <div className={card}>
+                <h1 className="mb-4 flex items-center gap-2 text-lg font-bold text-neutral-900">
+                  <Truck className="h-5 w-5 text-ig-green" />
+                  How would you like to receive your order?
+                </h1>
+
+                {stockProblems.length > 0 && (
+                  <div className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+                    <p className="mb-1 flex items-center gap-1.5 font-semibold">
+                      <AlertCircle className="h-4 w-4" />
+                      Some items need attention
+                    </p>
+                    <ul className="mb-2 list-disc pl-6">
+                      {stockProblems.map((i) => (
+                        <li key={i.id}>
+                          {i.name} —{" "}
+                          {stock[i.slug] === 0
+                            ? "out of stock"
+                            : `only ${stock[i.slug]} left`}
+                        </li>
+                      ))}
+                    </ul>
+                    <Link href="/cart" className="font-semibold underline">
+                      Go back to your cart to fix this
+                    </Link>
+                  </div>
+                )}
+
                 {error && (
-                  <div className="bg-ig-red-light text-ig-red text-sm p-3 rounded-lg mb-4">
+                  <div
+                    role="alert"
+                    className="mb-4 rounded-lg bg-ig-red-light p-3 text-sm text-ig-red"
+                  >
                     {error}
                   </div>
                 )}
 
-                <div className="relative mb-4">
-                  <Label className="text-foreground mb-1.5 block">
-                    Select your area in Iten *
-                  </Label>
-                  <button
-                    type="button"
-                    onClick={() => setShowAreaDropdown(!showAreaDropdown)}
-                    className="w-full flex items-center justify-between px-4 py-3 border border-input rounded-lg text-left bg-background hover:bg-secondary/50 transition-colors"
-                  >
-                    {selectedDeliveryArea ? (
-                      <span className="flex items-center gap-2">
-                        {getAreaIcon(selectedDeliveryArea.type)}
-                        <span className="text-foreground">
-                          {selectedDeliveryArea.name}
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        Choose delivery area...
-                      </span>
-                    )}
-                    <ChevronDown
-                      className={`h-4 w-4 text-muted-foreground transition-transform ${showAreaDropdown ? "rotate-180" : ""}`}
-                    />
-                  </button>
-
-                  {showAreaDropdown && (
-                    <div className="absolute z-50 w-full mt-1 bg-white border border-border rounded-lg shadow-lg max-h-80 overflow-y-auto">
-                      <div className="p-2 border-b border-border">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase px-2 py-1">
-                          Pickup Station (Free)
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedArea(PICKUP_STATION.id);
-                            setShowAreaDropdown(false);
-                          }}
-                          className={`w-full flex items-start gap-3 p-3 rounded-md hover:bg-ig-green-light transition-colors text-left ${selectedArea === PICKUP_STATION.id ? "bg-ig-green-light" : ""}`}
-                        >
-                          <Store className="h-4 w-4 text-ig-green mt-0.5" />
-                          <div>
-                            <p className="text-sm font-medium text-foreground">
-                              {PICKUP_STATION.name}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {PICKUP_STATION.description}
-                            </p>
-                            <span className="text-xs text-ig-green font-medium">
-                              Free Pickup
-                            </span>
-                          </div>
-                        </button>
-                      </div>
-
-                      <div className="p-2 border-b border-border">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase px-2 py-1">
-                          Town Center
-                        </p>
-                        {groupedAreas.centers.map((area) => (
-                          <button
-                            key={area.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedArea(area.id);
-                              setShowAreaDropdown(false);
-                            }}
-                            className={`w-full flex items-center justify-between p-3 rounded-md hover:bg-secondary transition-colors ${selectedArea === area.id ? "bg-secondary" : ""}`}
-                          >
-                            <span className="flex items-center gap-2 text-sm text-foreground">
-                              {getAreaIcon(area.type)} {area.name}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              KES {area.fee}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="p-2 border-b border-border">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase px-2 py-1">
-                          Training Camps
-                        </p>
-                        {groupedAreas.camps.map((area) => (
-                          <button
-                            key={area.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedArea(area.id);
-                              setShowAreaDropdown(false);
-                            }}
-                            className={`w-full flex items-center justify-between p-3 rounded-md hover:bg-secondary transition-colors ${selectedArea === area.id ? "bg-secondary" : ""}`}
-                          >
-                            <span className="flex items-center gap-2 text-sm text-foreground">
-                              {getAreaIcon(area.type)} {area.name}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              KES {area.fee} - {area.estimatedDays}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-
-                      <div className="p-2">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase px-2 py-1">
-                          Estates & Other Areas
-                        </p>
-                        {groupedAreas.estates.map((area) => (
-                          <button
-                            key={area.id}
-                            type="button"
-                            onClick={() => {
-                              setSelectedArea(area.id);
-                              setShowAreaDropdown(false);
-                            }}
-                            className={`w-full flex items-center justify-between p-3 rounded-md hover:bg-secondary transition-colors ${selectedArea === area.id ? "bg-secondary" : ""}`}
-                          >
-                            <span className="flex items-center gap-2 text-sm text-foreground">
-                              {getAreaIcon(area.type)} {area.name}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              KES {area.fee} - {area.estimatedDays}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                <div
+                  role="radiogroup"
+                  aria-label="Delivery method"
+                  className="grid gap-3 sm:grid-cols-2"
+                >
+                  <MethodOption
+                    active={method === "door"}
+                    onClick={() => setMethod("door")}
+                    icon={<Truck className="h-5 w-5" />}
+                    title="Door delivery"
+                    price={money(DELIVERY_FEE)}
+                    description="Delivered to your area in Iten"
+                  />
+                  <MethodOption
+                    active={method === "pickup"}
+                    onClick={() => setMethod("pickup")}
+                    icon={<Store className="h-5 w-5" />}
+                    title="Pickup station"
+                    price="Free"
+                    free
+                    description={`Collect at ${pickupArea.name}`}
+                  />
                 </div>
 
-                {selectedDeliveryArea &&
-                  selectedDeliveryArea.type !== "pickup" && (
-                    <div className="mb-4">
-                      <Label className="text-foreground">
-                        Additional Address Details (optional)
-                      </Label>
-                      <Input
-                        placeholder="e.g., Room number, building name, landmark"
+                {method === "door" && (
+                  <div className="mt-5 space-y-4">
+                    <div>
+                      <label className={labelClass} htmlFor="area">
+                        Select your area in Iten *
+                      </label>
+                      <select
+                        id="area"
+                        value={selectedArea}
+                        onChange={(e) => setSelectedArea(e.target.value)}
+                        className={inputClass}
+                      >
+                        <option value="">Choose delivery area…</option>
+                        {areaGroups.map((group) => (
+                          <optgroup key={group.label} label={group.label}>
+                            {group.items.map((area) => (
+                              <option key={area.id} value={area.id}>
+                                {area.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      {selectedDoorArea?.estimatedDays && (
+                        <p className="mt-1.5 text-xs text-neutral-500">
+                          Estimated delivery: {selectedDoorArea.estimatedDays}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className={labelClass} htmlFor="address">
+                        Additional address details (optional)
+                      </label>
+                      <input
+                        id="address"
+                        placeholder="e.g. Room number, building name, landmark"
                         value={additionalAddress}
                         onChange={(e) => setAdditionalAddress(e.target.value)}
-                        className="mt-1.5"
+                        className={inputClass}
                       />
-                    </div>
-                  )}
-
-                {selectedDeliveryArea && (
-                  <div className="bg-secondary/50 rounded-lg p-4 mb-4">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm font-medium text-foreground">
-                          {selectedDeliveryArea.type === "pickup"
-                            ? "Pickup Location"
-                            : "Delivery to"}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {selectedDeliveryArea.name}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-sm font-medium text-foreground">
-                          {subtotal >= 5000
-                            ? "Free"
-                            : deliveryFee === 0
-                              ? "Free"
-                              : `KES ${deliveryFee}`}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {selectedDeliveryArea.estimatedDays}
-                        </p>
-                      </div>
                     </div>
                   </div>
                 )}
 
-                <div>
-                  <Label className="text-foreground">Phone Number *</Label>
-                  <div className="relative mt-1.5">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
+                {method === "pickup" && (
+                  <div className="mt-5 rounded-lg bg-ig-green-light p-4 text-sm">
+                    <p className="flex items-center gap-2 font-semibold text-ig-green">
+                      <MapPin className="h-4 w-4" />
+                      {pickupArea.name}
+                    </p>
+                    <p className="mt-1 text-neutral-700">
+                      {pickupArea.description}
+                    </p>
+                    {pickupArea.estimatedDays && (
+                      <p className="mt-1 text-xs text-neutral-600">
+                        Estimated: {pickupArea.estimatedDays}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="mt-5">
+                  <label className={labelClass} htmlFor="phone">
+                    Phone number *
+                  </label>
+                  <div className="relative">
+                    <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+                    <input
+                      id="phone"
                       type="tel"
-                      placeholder="0700000000"
+                      placeholder="0712 345 678"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
-                      className="pl-10"
+                      className={`${inputClass} pl-10`}
                     />
                   </div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    We will call this number for delivery coordination
+                  <p className="mt-1 text-xs text-neutral-500">
+                    We&apos;ll call this number to coordinate your{" "}
+                    {method === "pickup" ? "pickup" : "delivery"}.
                   </p>
                 </div>
 
-                <Button
+                <button
                   onClick={handleContinueToPayment}
-                  className="w-full bg-ig-green hover:bg-ig-green/90 text-white font-semibold mt-6"
+                  disabled={stockProblems.length > 0}
+                  className={`${primaryBtn} mt-6 w-full`}
                 >
                   Continue to Payment
-                </Button>
+                </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {step === "payment" && (
-            <div className="space-y-6">
-              <div className="bg-white border border-border rounded-lg p-6">
-                <h2 className="text-lg font-bold text-foreground mb-4">
-                  Select Payment Method
-                </h2>
+            {step === "payment" && (
+              <div className={card}>
+                <h1 className="mb-4 text-lg font-bold text-neutral-900">
+                  Select payment method
+                </h1>
+
+                <div className="mb-5 flex items-start justify-between gap-3 rounded-lg bg-neutral-50 p-3 text-sm">
+                  <p className="min-w-0 text-neutral-700">
+                    <span className="font-semibold">
+                      {method === "pickup" ? "Pickup" : "Door delivery"}:
+                    </span>{" "}
+                    {method === "pickup"
+                      ? pickupArea.name
+                      : selectedDoorArea?.name}{" "}
+                    · {method === "pickup" ? "Free" : money(DELIVERY_FEE)}
+                  </p>
+                  <button
+                    onClick={() => setStep("details")}
+                    className="shrink-0 font-semibold text-ig-green hover:underline"
+                  >
+                    Change
+                  </button>
+                </div>
+
                 {error && (
-                  <div className="bg-ig-red-light text-ig-red text-sm p-3 rounded-lg mb-4">
+                  <div
+                    role="alert"
+                    className="mb-4 rounded-lg bg-ig-red-light p-3 text-sm text-ig-red"
+                  >
                     {error}
                   </div>
                 )}
 
-                <div className="space-y-3 mb-6">
+                <div className="mb-6 space-y-3">
                   {PAYMENT_OPTIONS.map((option) => {
                     const isDisabled =
-                      option.maxOrder && total > option.maxOrder;
+                      !!option.maxOrder && total > option.maxOrder;
+                    const selected = paymentMethod === option.id;
                     return (
                       <button
                         key={option.id}
@@ -745,16 +865,20 @@ export default function CheckoutPage() {
                           !isDisabled && setPaymentMethod(option.id)
                         }
                         disabled={isDisabled}
-                        className={`w-full flex items-center gap-4 p-4 border rounded-lg transition-all text-left ${
-                          paymentMethod === option.id
+                        className={`flex w-full items-center gap-4 rounded-xl border-2 p-4 text-left transition-colors ${
+                          selected
                             ? "border-ig-green bg-ig-green-light"
                             : isDisabled
-                              ? "border-border bg-secondary/50 opacity-50 cursor-not-allowed"
-                              : "border-border hover:border-ig-green/50"
+                              ? "cursor-not-allowed border-neutral-200 bg-neutral-50 opacity-50"
+                              : "border-neutral-200 hover:border-ig-green/50"
                         }`}
                       >
-                        <div
-                          className={`w-10 h-10 rounded-full flex items-center justify-center ${paymentMethod === option.id ? "bg-ig-green text-white" : "bg-secondary text-foreground"}`}
+                        <span
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                            selected
+                              ? "bg-ig-green text-white"
+                              : "bg-neutral-100 text-neutral-700"
+                          }`}
                         >
                           {option.icon === "mpesa" && (
                             <span className="text-xs font-bold">M</span>
@@ -765,155 +889,169 @@ export default function CheckoutPage() {
                           {option.icon === "cash" && (
                             <Banknote className="h-5 w-5" />
                           )}
-                        </div>
-                        <div className="flex-1">
-                          <p className="font-medium text-foreground">
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-semibold text-neutral-900">
                             {option.name}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
+                          </span>
+                          <span className="block text-xs text-neutral-600">
                             {option.description}
-                          </p>
-                          {isDisabled && (
-                            <p className="text-xs text-ig-red mt-1">
-                              Max order: {formatPrice(option.maxOrder!)}
-                            </p>
+                          </span>
+                          {isDisabled && option.maxOrder && (
+                            <span className="mt-1 block text-xs text-ig-red">
+                              Max order: {money(option.maxOrder)}
+                            </span>
                           )}
-                        </div>
-                        <div
-                          className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${paymentMethod === option.id ? "border-ig-green bg-ig-green" : "border-muted-foreground"}`}
+                        </span>
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                            selected
+                              ? "border-ig-green bg-ig-green"
+                              : "border-neutral-400"
+                          }`}
                         >
-                          {paymentMethod === option.id && (
-                            <Check className="h-3 w-3 text-white" />
-                          )}
-                        </div>
+                          {selected && <Check className="h-3 w-3 text-white" />}
+                        </span>
                       </button>
                     );
                   })}
                 </div>
 
                 {paymentMethod === "mpesa" && (
-                  <div className="bg-ig-green-light rounded-lg p-4 mb-6">
-                    <Label className="text-foreground">
-                      M-Pesa Phone Number
-                    </Label>
-                    <div className="relative mt-1.5">
-                      <Phone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                      <Input
+                  <div className="mb-6 rounded-lg bg-ig-green-light p-4">
+                    <label className={labelClass} htmlFor="mpesa-phone">
+                      M-Pesa phone number
+                    </label>
+                    <div className="relative">
+                      <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+                      <input
+                        id="mpesa-phone"
                         type="tel"
-                        placeholder="0700000000"
+                        placeholder="0712 345 678"
                         value={mpesaPhone}
                         onChange={(e) => setMpesaPhone(e.target.value)}
-                        className="pl-10 bg-white"
+                        className={`${inputClass} pl-10`}
                       />
                     </div>
-                    <p className="text-xs text-muted-foreground mt-2">
-                      You will receive an M-Pesa prompt on this number
+                    <p className="mt-2 text-xs text-neutral-600">
+                      You&apos;ll get an M-Pesa prompt on this number.
                     </p>
                   </div>
                 )}
 
                 {paymentMethod === "cod" && (
-                  <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-6">
-                    <div className="flex items-start gap-3">
-                      <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-                      <div>
-                        <p className="text-sm font-medium text-amber-800">
-                          Cash on Delivery
-                        </p>
-                        <p className="text-xs text-amber-700 mt-1">
-                          Please have exact cash ready. Our delivery agent may
-                          not have change.
-                        </p>
-                      </div>
+                  <div className="mb-6 flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                    <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                    <div>
+                      <p className="text-sm font-medium text-amber-800">
+                        Cash on Delivery
+                      </p>
+                      <p className="mt-1 text-xs text-amber-700">
+                        Please have exact cash ready. Our delivery agent may not
+                        have change.
+                      </p>
                     </div>
                   </div>
                 )}
 
                 <div className="flex items-center gap-3">
-                  <Button
-                    variant="outline"
+                  <button
                     onClick={() => setStep("details")}
-                    className="text-foreground"
+                    className={secondaryBtn}
                   >
-                    <ArrowLeft className="h-4 w-4 mr-2" /> Back
-                  </Button>
-                  <Button
+                    <ArrowLeft className="h-4 w-4" /> Back
+                  </button>
+                  <button
                     onClick={handlePayment}
                     disabled={loading}
-                    className="flex-1 bg-ig-green hover:bg-ig-green/90 text-white font-semibold"
+                    className={`${primaryBtn} flex-1`}
                   >
-                    {loading ? (
-                      <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                    ) : null}
+                    {loading && <Loader2 className="h-4 w-4 animate-spin" />}
                     {paymentMethod === "cod"
                       ? "Place Order"
-                      : `Pay ${formatPrice(total)}`}
-                  </Button>
+                      : `Pay ${money(total)}`}
+                  </button>
                 </div>
               </div>
-            </div>
-          )}
-        </div>
-
-        <div className="w-full lg:w-80">
-          <div className="bg-white border border-border rounded-lg p-5 sticky top-24">
-            <h3 className="font-bold text-foreground mb-4">Order Summary</h3>
-
-            <div className="space-y-3 mb-4 max-h-60 overflow-y-auto">
-              {items.map((item) => (
-                <div key={item.id} className="flex gap-3">
-                  <div className="w-14 h-14 bg-secondary rounded-lg overflow-hidden shrink-0">
-                    <Image
-                      src={
-                        item.thumbnail || "/images/products/running-shoes.jpg"
-                      }
-                      alt={item.name}
-                      width={56}
-                      height={56}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-foreground truncate">
-                      {item.name}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Qty: {item.quantity}
-                    </p>
-                    <p className="text-sm font-medium text-foreground">
-                      {formatPrice(item.price * item.quantity)}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="border-t border-border pt-4 space-y-2">
-              <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Subtotal</span>
-                <span className="text-foreground">{formatPrice(subtotal)}</span>
-              </div>
-              <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Delivery</span>
-                <span className="text-foreground">
-                  {subtotal >= 5000 ? (
-                    <span className="text-ig-green">Free</span>
-                  ) : (
-                    formatPrice(deliveryFee)
-                  )}
-                </span>
-              </div>
-              {subtotal < 5000 && (
-                <p className="text-xs text-ig-green">
-                  Add {formatPrice(5000 - subtotal)} more for free delivery
-                </p>
-              )}
-              <div className="flex justify-between text-lg font-bold pt-2 border-t border-border">
-                <span className="text-foreground">Total</span>
-                <span className="text-ig-green">{formatPrice(total)}</span>
-              </div>
-            </div>
+            )}
           </div>
+
+          {/* Order summary */}
+          <aside className="lg:col-span-4">
+            <div className={`${card} lg:sticky lg:top-40`}>
+              <div className="mb-3 flex items-center justify-between border-b border-neutral-200 pb-2">
+                <h2 className="text-sm font-bold uppercase tracking-wide text-neutral-900">
+                  Order Summary
+                </h2>
+                <Link
+                  href="/cart"
+                  className="text-xs font-semibold text-ig-green hover:underline"
+                >
+                  Edit cart
+                </Link>
+              </div>
+
+              <ul className="mb-4 max-h-60 space-y-3 overflow-y-auto">
+                {items.map((item) => (
+                  <li key={item.id} className="flex gap-3">
+                    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-neutral-100">
+                      {item.thumbnail && (
+                        <Image
+                          src={item.thumbnail}
+                          alt={item.name}
+                          fill
+                          sizes="56px"
+                          className="object-cover"
+                        />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="line-clamp-2 text-sm font-medium text-neutral-900">
+                        {item.name}
+                      </p>
+                      <p className="text-xs text-neutral-500">
+                        Qty: {item.quantity}
+                      </p>
+                      <p className="text-sm font-semibold text-neutral-900">
+                        {money(Number(item.price) * item.quantity)}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+
+              <dl className="space-y-2 border-t border-neutral-200 pt-3 text-sm">
+                <div className="flex justify-between">
+                  <dt className="text-neutral-600">Subtotal</dt>
+                  <dd className="font-medium text-neutral-900">
+                    {money(subtotal)}
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-neutral-600">Delivery</dt>
+                  <dd className="font-medium">
+                    {!method ? (
+                      <span className="text-neutral-500">Choose an option</span>
+                    ) : deliveryFee === 0 ? (
+                      <span className="text-green-700">Free (pickup)</span>
+                    ) : (
+                      <span className="text-neutral-900">
+                        {money(deliveryFee)}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+                <div className="flex justify-between border-t border-neutral-200 pt-3">
+                  <dt className="text-base font-bold text-neutral-900">
+                    Total
+                  </dt>
+                  <dd className="text-xl font-bold text-neutral-900">
+                    {money(total)}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </aside>
         </div>
       </div>
     </div>

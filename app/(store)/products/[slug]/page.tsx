@@ -8,6 +8,7 @@ import {
   Check,
   Clock,
   Flame,
+  MapPin,
   Minus,
   Plus,
   RotateCcw,
@@ -25,6 +26,7 @@ import {
   getStockStatus,
   type ProductDetail,
 } from "@/lib/products";
+import { DELIVERY_FEE } from "@/lib/store-config";
 import { useCart } from "@/lib/cart-context";
 import { useInternationalRequest } from "@/lib/international-request-context";
 import { ProductGallery } from "@/components/product/product-gallery";
@@ -506,9 +508,11 @@ export default function ProductDetailPage() {
               <ul className="space-y-3 text-sm text-neutral-700">
                 <li className="flex gap-2.5">
                   <Truck className="mt-0.5 h-4 w-4 shrink-0 text-ig-green" />
-                  <span>
-                    Free delivery within Iten, and on orders above KES 5,000
-                  </span>
+                  <span>Door delivery: {formatPrice(DELIVERY_FEE, "KES")}</span>
+                </li>
+                <li className="flex gap-2.5">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-ig-green" />
+                  <span>Pickup station: free - choose it at checkout</span>
                 </li>
                 <li className="flex gap-2.5">
                   <Clock className="mt-0.5 h-4 w-4 shrink-0 text-ig-green" />
