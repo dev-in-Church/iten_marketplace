@@ -266,10 +266,15 @@ export default function CheckoutPage() {
       const verifyPayment = async () => {
         setVerifying(true);
         try {
-          const verifyRes = await api.get<{ data?: { status?: boolean } }>(
-            `/api/payments/paystack-verify?reference=${reference}&orderId=${orderIdParam}`,
+          // The API answers { status: true, success: true, ... } — there is
+          // no nested `data`, so checking verifyRes.data?.status always failed.
+          const verifyRes = await api.get<{
+            status?: boolean;
+            success?: boolean;
+          }>(
+            `/api/payments/paystack-verify?reference=${encodeURIComponent(reference)}&orderId=${encodeURIComponent(orderIdParam)}`,
           );
-          if (verifyRes.data?.status) {
+          if (verifyRes.status || verifyRes.success) {
             clearCart();
             setStep("success");
           } else {

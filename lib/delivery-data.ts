@@ -1,8 +1,13 @@
-// Iten delivery areas - training camps and known locations
+import { DELIVERY_FEE, PICKUP_FEE } from "@/lib/store-config";
+
+// Iten delivery areas - training camps and known locations.
+// NOTE: the server keeps its own copy of these ids (backend config/delivery.js).
+// If you add or rename an area, update both.
 export interface DeliveryArea {
   id: string;
   name: string;
   type: "camp" | "estate" | "center" | "pickup";
+  // Door delivery is one flat fee, pickup is free (see lib/store-config.ts).
   fee: number;
   estimatedDays: string;
   description?: string;
@@ -14,123 +19,67 @@ export const ITEN_DELIVERY_AREAS: DeliveryArea[] = [
     id: "lornah-kiplagat",
     name: "Lornah Kiplagat High Altitude Training Camp",
     type: "camp",
-    fee: 100,
+    fee: DELIVERY_FEE,
     estimatedDays: "Same day",
   },
   {
     id: "kerio-view",
     name: "Kerio View",
     type: "camp",
-    fee: 100,
+    fee: DELIVERY_FEE,
     estimatedDays: "Same day",
   },
-  // {
-  //   id: "global-sports",
-  //   name: "Global Sports Communication Camp",
-  //   type: "camp",
-  //   fee: 100,
-  //   estimatedDays: "Same day",
-  // },
   {
     id: "st-patricks",
     name: "St. Patrick's High School Area",
     type: "camp",
-    fee: 100,
+    fee: DELIVERY_FEE,
     estimatedDays: "Same day",
   },
   {
     id: "kechei",
     name: "Kechei Centre",
     type: "camp",
-    fee: 100,
+    fee: DELIVERY_FEE,
     estimatedDays: "Same day",
   },
   {
     id: "runix",
     name: "RUN'IX",
     type: "camp",
-    fee: 150,
+    fee: DELIVERY_FEE,
     estimatedDays: "Same day",
   },
   {
     id: "kiprun",
     name: "Kiprun Camp",
     type: "camp",
-    fee: 200,
+    fee: DELIVERY_FEE,
     estimatedDays: "1-2 days",
   },
   {
     id: "jc",
     name: "JC Iten Guest House",
     type: "camp",
-    fee: 200,
+    fee: DELIVERY_FEE,
     estimatedDays: "1-2 days",
   },
 
-  // Estates and Residential Areas
+  // Town centre
   {
     id: "iten-town",
     name: "Iten Town Center",
     type: "center",
-    fee: 50,
+    fee: DELIVERY_FEE,
     estimatedDays: "Same day",
   },
-  // {
-  //   id: "fairview",
-  //   name: "Fairview Estate",
-  //   type: "estate",
-  //   fee: 100,
-  //   estimatedDays: "Same day",
-  // },
-  // {
-  //   id: "kessup",
-  //   name: "Kessup Area",
-  //   type: "estate",
-  //   fee: 100,
-  //   estimatedDays: "Same day",
-  // },
-  // {
-  //   id: "mindililwo",
-  //   name: "Mindililwo",
-  //   type: "estate",
-  //   fee: 100,
-  //   estimatedDays: "Same day",
-  // },
-  // {
-  //   id: "flax",
-  //   name: "Flax Area",
-  //   type: "estate",
-  //   fee: 100,
-  //   estimatedDays: "Same day",
-  // },
-  // {
-  //   id: "kiptabach",
-  //   name: "Kiptabach",
-  //   type: "estate",
-  //   fee: 150,
-  //   estimatedDays: "Same day",
-  // },
-  // {
-  //   id: "sergoit",
-  //   name: "Sergoit",
-  //   type: "estate",
-  //   fee: 150,
-  //   estimatedDays: "1-2 days",
-  // },
-  // {
-  //   id: "chebiemit",
-  //   name: "Chebiemit",
-  //   type: "estate",
-  //   fee: 200,
-  //   estimatedDays: "1-2 days",
-  // },
 
   // Main Pickup Station
   {
     id: "sporttechies-pickup",
     name: "SportTechies Innovations Pickup Station",
     type: "pickup",
-    fee: 0,
+    fee: PICKUP_FEE,
     estimatedDays: "Same day",
     description: "Opp. Iten Police Station, Next to Tirop's Angels",
   },
@@ -140,11 +89,14 @@ export const PICKUP_STATION = ITEN_DELIVERY_AREAS.find(
   (a) => a.id === "sporttechies-pickup",
 )!;
 
-export function getDeliveryFee(areaId: string, subtotal: number): number {
+/**
+ * Door delivery costs DELIVERY_FEE; pickup stations are free. No free-delivery
+ * threshold. (`_subtotal` is kept only so older callers still compile.)
+ */
+export function getDeliveryFee(areaId: string, _subtotal?: number): number {
   const area = ITEN_DELIVERY_AREAS.find((a) => a.id === areaId);
-  if (!area) return 0; // Default delivery fee(300)
-  if (subtotal >= 5000) return 0; // Free delivery for orders over 5000
-  return area.fee;
+  if (!area) return 0; // nothing chosen yet
+  return area.type === "pickup" ? PICKUP_FEE : DELIVERY_FEE;
 }
 
 // Payment methods
@@ -181,7 +133,7 @@ export const PAYMENT_OPTIONS: PaymentOption[] = [
     description: "Pay when you receive your order",
     icon: "cash",
     available: true,
-    maxOrder: 20000, // COD limit
+    maxOrder: 20000, // COD limit — keep equal to COD_MAX_ORDER in backend config/delivery.js
   },
 ];
 
@@ -201,7 +153,6 @@ export const FEATURED_BRANDS: Brand[] = [
     logo: "/images/brands/adidas.svg",
   },
   { id: "nike", name: "Nike", slug: "nike", logo: "/images/brands/nike.svg" },
-
   { id: "puma", name: "Puma", slug: "puma", logo: "/images/brands/puma.svg" },
   {
     id: "under-armour",
@@ -239,22 +190,13 @@ export const FEATURED_BRANDS: Brand[] = [
     slug: "kiprun",
     logo: "/images/brands/kiprun.png",
   },
-  {
-    id: "fila",
-    name: "Fila",
-    slug: "fila",
-    logo: "/images/brands/fila.svg",
-  },
+  { id: "fila", name: "Fila", slug: "fila", logo: "/images/brands/fila.svg" },
   {
     id: "garmin",
     name: "Garmin",
     slug: "garmin",
     logo: "/images/brands/garmin.svg",
   },
-  {
-    id: "enda",
-    name: "Enda",
-    slug: "fila",
-    logo: "/images/brands/enda.png",
-  },
+  // slug was "fila" (copy-paste slip)
+  { id: "enda", name: "Enda", slug: "enda", logo: "/images/brands/enda.png" },
 ];
