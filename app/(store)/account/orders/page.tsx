@@ -7,7 +7,6 @@ import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowLeft,
-  CheckCircle,
   ChevronDown,
   Clock,
   CreditCard,
@@ -15,11 +14,10 @@ import {
   MapPin,
   Package,
   Phone,
-  Truck,
-  XCircle,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { formatPrice } from "@/lib/products";
+import { OrderStatusBadge } from "@/components/account/order-status-badge";
 import api from "@/lib/api";
 
 interface OrderItem {
@@ -81,52 +79,6 @@ const TABS = [
   },
 ] as const;
 
-const statusConfig: Record<
-  string,
-  { icon: React.ElementType; pill: string; label: string }
-> = {
-  pending: {
-    icon: Clock,
-    pill: "bg-amber-50 text-amber-700",
-    label: "Pending",
-  },
-  pending_payment: {
-    icon: Clock,
-    pill: "bg-amber-50 text-amber-700",
-    label: "Awaiting Payment",
-  },
-  payment_failed: {
-    icon: AlertCircle,
-    pill: "bg-ig-red-light text-ig-red",
-    label: "Payment Failed",
-  },
-  confirmed: {
-    icon: CheckCircle,
-    pill: "bg-blue-50 text-blue-700",
-    label: "Confirmed",
-  },
-  processing: {
-    icon: Package,
-    pill: "bg-blue-50 text-blue-700",
-    label: "Processing",
-  },
-  shipped: {
-    icon: Truck,
-    pill: "bg-ig-green-light text-ig-green",
-    label: "Shipped",
-  },
-  delivered: {
-    icon: CheckCircle,
-    pill: "bg-ig-green-light text-ig-green",
-    label: "Delivered",
-  },
-  cancelled: {
-    icon: XCircle,
-    pill: "bg-ig-red-light text-ig-red",
-    label: "Cancelled",
-  },
-};
-
 const paymentLabel: Record<string, string> = {
   mpesa: "M-Pesa",
   card: "Card",
@@ -167,8 +119,6 @@ function OrderCard({
   const [phone, setPhone] = useState(defaultPhone);
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  const status = statusConfig[order.status] ?? statusConfig.pending;
-  const StatusIcon = status.icon;
   const items = order.items ?? [];
   const itemCount = items.reduce((n, i) => n + (Number(i.quantity) || 0), 0);
   const currency = order.currency || "KES";
@@ -198,12 +148,7 @@ function OrderCard({
             })}
           </p>
         </div>
-        <span
-          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${status.pill}`}
-        >
-          <StatusIcon className="h-3.5 w-3.5" />
-          {status.label}
-        </span>
+        <OrderStatusBadge status={order.status} />
       </div>
 
       {/* Items + total */}

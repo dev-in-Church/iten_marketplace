@@ -8,7 +8,11 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useCart } from "@/lib/cart-context";
 import { useInternationalRequest } from "@/lib/international-request-context";
-import { DELIVERY_FEE, OFFICIAL_STORES_VENDOR_ID } from "@/lib/store-config";
+import {
+  DELIVERY_FEE,
+  OFFICIAL_STORES_VENDOR_ID,
+  VENDOR_PORTAL_URL,
+} from "@/lib/store-config";
 import {
   ChevronDown,
   Gift,
@@ -223,7 +227,7 @@ export function StoreHeader() {
               </p>
               <div className="flex shrink-0 items-center gap-3">
                 <Link
-                  href="https://vendor.runnermkt.com/"
+                  href={VENDOR_PORTAL_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="hidden transition-colors hover:underline md:block"
@@ -399,7 +403,7 @@ export function StoreHeader() {
                             Live Chat
                           </Link>
                           <Link
-                            href="https://wa.me/yournumber"
+                            href="https://wa.me/254729520130"
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={closeMenus}
@@ -530,7 +534,7 @@ export function StoreHeader() {
 
             <div className="mt-4 space-y-1 border-t border-border pt-4">
               <Link
-                href="https://vendorcenter.sporttechies.com/"
+                href={VENDOR_PORTAL_URL}
                 onClick={() => setMobileMenuOpen(false)}
                 className="block rounded-lg px-3 py-2.5 text-sm font-medium text-ig-green hover:bg-ig-green-light"
               >
